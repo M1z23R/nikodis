@@ -1,0 +1,60 @@
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+cancel_previous: true
+
+jobs:
+  build:
+    image: golang:1.26
+    runs-on: [linux]
+    timeout: 20m
+    steps:
+      - restore_cache: go-${{ hashFiles("go.sum") }}
+      - run: go vet ./...
+      - run: go test ./... -count=1
+      - name: Build
+        run: |
+          set -eu
+          mkdir -p dist
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/nikodis ./cmd/nikodis
+      - save_cache:
+          key: go-${{ hashFiles("go.sum") }}
+          paths: [/go/pkg/mod, /root/.cache/go-build]
+      - upload_artifact:
+          name: build
+          path: dist
+
+  deploy-dev:
+    needs: [build]
+    if: branch == "main" && trigger != "pull_request"
+    environment: prod-dev
+    approval: true
+    concurrency: deploy-dev
+    executor: host
+    runs-on: [dev]
+    checkout: false
+    timeout: 10m
+    steps:
+      - download_artifact:
+          name: build
+          path: out
+      - run: sudo -n /usr/local/sbin/deploy-nikodis "$PWD/out"
+
+  deploy-vetobounce:
+    needs: [build]
+    if: branch == "main" && trigger != "pull_request"
+    environment: prod-vetobounce
+    approval: true
+    concurrency: deploy-vetobounce
+    executor: host
+    runs-on: [vetobounce]
+    checkout: false
+    timeout: 10m
+    steps:
+      - download_artifact:
+          name: build
+          path: out
+      - run: sudo -n /usr/local/sbin/deploy-nikodis "$PWD/out"
